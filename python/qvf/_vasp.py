@@ -234,12 +234,29 @@ def _rows(lines, index, columns, label):
     return rows, index
 
 
+def _potcar_species(headers, types):
+    """Elements from the ``POTCAR:  PAW_PBE Ni_pv 06Sep2000`` lines, for an
+    OUTCAR without the POTCAR text and so without VRHFIN lines. VASP prints the
+    list once or twice; anything else is not read."""
+    if len(headers) == 2 * types and headers[:types] == headers[types:]:
+        headers = headers[:types]
+    if len(headers) != types:
+        return []
+    species = []
+    for words in headers:
+        match = re.match(r"([A-Z][a-z]?)(?![A-Za-z])", words[1]) if len(words) > 1 else None
+        if not match or match.group(1) not in _ELEMENT_SYMBOLS[1:]:
+            return []
+        species.append(match.group(1))
+    return species
+
+
 def _outcar(lines):
     version = None
     match = re.match(r"\s*vasp\.([0-9][^\s]*)", lines[0]) if lines else None
     if match:
         version = match.group(1)
-    species, counts = [], None
+    species, headers, counts = [], [], None
     lattice, stress, pending, fermi = None, None, None, None
     frames, modes, unread = [], [], set()
     index = 0
@@ -252,6 +269,8 @@ def _outcar(lines):
             if not match or match.group(1) not in _ELEMENT_SYMBOLS[1:]:
                 raise ValueError("OUTCAR VRHFIN line does not name an element")
             species.append(match.group(1))
+        elif text.startswith("POTCAR:"):
+            headers.append(text[7:].split())
         elif text.startswith("ions per type"):
             match = re.fullmatch(r"ions per type\s*=\s*([0-9 ]+)", text)
             if not match:
@@ -332,7 +351,7 @@ def _outcar(lines):
                     unread.add(name)
     return {"version": version, "species": species, "counts": counts, "frames": frames,
             "incomplete_step": pending is not None, "fermi": fermi, "modes": modes,
-            "unread": sorted(unread)}
+            "unread": sorted(unread), "potcar_headers": headers}
 
 
 def import_outcar(source, destination, *, embed_source=False):
@@ -343,8 +362,11 @@ def import_outcar(source, destination, *, embed_source=False):
     if not frames:
         raise ValueError("OUTCAR has no completed ionic step (POSITION / TOTAL-FORCE table "
                          "followed by 'free  energy   TOTEN')")
+    if counts is not None and not data["species"]:
+        data["species"] = _potcar_species(data["potcar_headers"], len(counts))
     if counts is None or len(data["species"]) < len(counts):
-        raise ValueError("OUTCAR needs a VRHFIN line for each entry of 'ions per type'")
+        raise ValueError("OUTCAR needs a VRHFIN line, or a POTCAR line that names an element, "
+                         "for each entry of 'ions per type'")
     species = data["species"][:len(counts)]
     symbols = [s for s, c in zip(species, counts) for _ in range(c)]
     n = len(symbols)

@@ -1111,7 +1111,7 @@ and mean of each stored grid.
 
 | OUTCAR | QVF | Conversion |
 |---|---|---|
-| `VRHFIN =El:` lines and `ions per type` | element of each atom | — |
+| `VRHFIN =El:` lines and `ions per type`; without the POTCAR text, the `POTCAR:  PAW_PBE El ...` lines | element of each atom | — |
 | `direct lattice vectors`, last block before a position table | `structure.lattice_vectors`, `trajectory.lattice` | Å |
 | `POSITION ... TOTAL-FORCE (eV/Angst)` | positions; `forces.gradient`, `trajectory.gradient` | Å; −F in hartree/bohr |
 | `FORCE on cell =-STRESS`, the `in kB` line (`XX YY ZZ XY YZ ZX`) | `forces.stress` of the last step | −σ in hartree/bohr³ (1 kB = 10⁸ Pa) |

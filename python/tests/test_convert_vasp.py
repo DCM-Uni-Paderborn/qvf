@@ -160,6 +160,27 @@ def test_outcar_steps_energy_forces_stress_and_modes(tmp_path):
     assert mode_shape == [3, 2, 3] and displacements[:6] == [0.6, 0, 0, -0.8, 0, 0]
 
 
+def test_outcar_without_the_potcar_text_reads_the_potcar_lines(tmp_path):
+    """A shared OUTCAR often has the licensed POTCAR text, and so VRHFIN, removed."""
+    text = (FIXTURES/'OUTCAR').read_text()
+    elements = re.findall(r'VRHFIN\s*=\s*([A-Z][a-z]?)', text)
+    bare = re.sub(r'(?m)^.*(VRHFIN|POTCAR:).*\n', '', text)
+    first, rest = bare.split('\n', 1)
+
+    def named(*labels, times=2):
+        lines = ''.join(f' POTCAR:    PAW_PBE {x} 01Jan2000\n' for x in labels) * times
+        return write(tmp_path, f'{first}\n{lines}{rest}', 'bare')
+
+    expected = import_outcar(FIXTURES/'OUTCAR', tmp_path/'full.qvf')['species']
+    for times in (1, 2):
+        labels = [f'{x}_pv' if k == 0 else f'{x}.5' for k, x in enumerate(elements)]
+        report = import_outcar(named(*labels, times=times), tmp_path/f'{times}.qvf')
+        assert report['species'] == expected == elements
+    for labels in (['Xx'] * len(elements), [*elements, 'H'], []):
+        with pytest.raises(ValueError, match='POTCAR line that names an element'):
+            import_outcar(named(*labels), tmp_path/'no.qvf')
+
+
 def test_outcar_embeds_the_source_and_refuses_incomplete_files(tmp_path):
     out = tmp_path/'embedded.qvf'
     report = import_outcar(FIXTURES/'OUTCAR', out, embed_source=True)

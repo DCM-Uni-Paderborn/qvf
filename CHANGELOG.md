@@ -15,6 +15,11 @@ The toolkit version is in [`VERSION`](VERSION) and the format version
   selected vendor sections, for example a large stored potential that other
   programs do not use. No format, schema or validator change.
 
+### Fixed
+
+- `vasp-outcar` import reads an OUTCAR from which the licensed POTCAR text was
+  removed before sharing. The elements then come from the `POTCAR:` lines (#37).
+
 ## [0.12.4] - 2026-12-26
 
 ### Fixed
