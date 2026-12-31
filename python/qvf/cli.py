@@ -60,6 +60,11 @@ def _parser():
     command.add_argument("archive")
     command.add_argument("-o", "--output", required=True)
     command.add_argument("--compression", choices=("preserve", "store", "deflate"), default="preserve")
+    command = commands.add_parser("drop-vendor", help="copy an archive without selected vendor sections")
+    command.add_argument("archive")
+    command.add_argument("-o", "--output", required=True)
+    command.add_argument("--kind", action="append", required=True, metavar="X_VENDOR.NAME",
+                         help="vendor kind to leave out (repeatable)")
     command = commands.add_parser("scrub", help="report and remove selected personal content into a new archive")
     command.add_argument("archive")
     command.add_argument("-o", "--output")
@@ -234,6 +239,10 @@ def _execute(args):
         methods = {"preserve": None, "store": zipfile.ZIP_STORED, "deflate": zipfile.ZIP_DEFLATED}
         operations.repack(args.archive, args.output, compression=methods[args.compression])
         print(f"Repacked to {args.output}")
+    elif args.command == "drop-vendor":
+        for section in operations.drop_vendor(args.archive, args.output, args.kind):
+            print(f"Left out {section['id']} ({section['kind']}, {section['bytes']} bytes unpacked)")
+        print(f"Written to {args.output}")
     elif args.command == "scrub":
         if args.dry_run and args.output:
             raise ValueError("--dry-run and --output are mutually exclusive")

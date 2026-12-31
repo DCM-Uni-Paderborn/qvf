@@ -186,6 +186,46 @@ def test_scrub_reports_and_preserves_source(tmp_path, capsys):
     assert source.read_bytes() == original
 
 
+def test_drop_vendor_leaves_out_only_the_named_kind(tmp_path, capsys):
+    source = archive(tmp_path / "input.qvf", run=True)
+    original = source.read_bytes()
+    output = tmp_path / "small.qvf"
+    command = ["drop-vendor", str(source), "-o", str(output), "--kind"]
+    assert main([*command, "x_example.numeric"]) == 0
+    assert "Left out data (x_example.numeric, " in capsys.readouterr().out
+    assert source.read_bytes() == original
+    assert validate.run(output)["ok"]
+    with Reader(source) as before, Reader(output) as after:
+        old, new = before.raw_manifest, after.raw_manifest
+        assert new["sections"] == [s for s in old["sections"] if s["id"] != "data"]
+        assert new["metadata"]["derived_from"] == [old["metadata"]["uuid"]]
+        assert new["metadata"]["uuid"] != old["metadata"]["uuid"]
+        assert {k: v for k, v in new.items() if k not in ("sections", "metadata")} == {
+            k: v for k, v in old.items() if k not in ("sections", "metadata")}
+        dropped = {m["path"] for s in old["sections"] if s["id"] == "data" for m in s["members"].values()}
+        assert set(before._zip.namelist()) - set(after._zip.namelist()) == dropped
+        for name in set(after._zip.namelist()) - {"manifest.json"}:
+            assert after._zip.read(name) == before._zip.read(name)
+    assert main([*command, "x_example.numeric"]) == 2  # the output exists
+    output.unlink()
+    for kind, reason in (("run.record", "not a vendor kind"), ("x_example.other", "no section of kind")):
+        assert main([*command, kind]) == 2
+        assert reason in capsys.readouterr().err
+
+    def critical(manifest, files):
+        manifest["sections"][0]["critical"] = True
+
+    def referenced(manifest, files):
+        manifest["sections"][1]["structure_ref"] = "data"
+
+    for change, reason in ((critical, "is critical"), (referenced, "named by a remaining section")):
+        altered = tmp_path / f"{change.__name__}.qvf"
+        rewrite(source, altered, change)
+        assert main(["drop-vendor", str(altered), "-o", str(output), "--kind", "x_example.numeric"]) == 2
+        assert reason in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_cli_and_corpus_without_optional_dependencies(tmp_path):
     source = archive(tmp_path / "input.qvf")
     env = dict(os.environ, PYTHONPATH=str(ROOT))

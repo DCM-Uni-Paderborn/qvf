@@ -9,6 +9,12 @@ The toolkit version is in [`VERSION`](VERSION) and the format version
 
 ## [Unreleased]
 
+### Added
+
+- `qvf drop-vendor` and `qvf.operations.drop_vendor` copy an archive without
+  selected vendor sections, for example a large stored potential that other
+  programs do not use. No format, schema or validator change.
+
 ## [0.12.4] - 2026-12-26
 
 ### Fixed

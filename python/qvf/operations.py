@@ -51,6 +51,82 @@ def repack(source, destination, *, compression=None):
         Editor.repack(source, temporary, compression=compression)
 
 
+def _references(value, ids):
+    """Section ids of ``ids`` that a manifest value names in a ``*_ref`` field."""
+    if isinstance(value, dict):
+        found = {item for key, item in value.items()
+                 if key.endswith("_ref") and isinstance(item, str) and item in ids}
+        return found.union(*(_references(item, ids) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_references(item, ids) for item in value))
+    return set()
+
+
+def _derive(metadata):
+    """Give a changed copy its own UUID and date and name the archive it came from."""
+    previous = metadata.get("uuid")
+    if previous:
+        metadata.setdefault("derived_from", []).append(previous)
+    metadata["uuid"] = str(uuid.uuid4())
+    metadata["created_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    metadata.pop("modified_utc", None)
+
+
+def _copy_member(reader, member, output):
+    """Stream one verified member into an open ZIP file, keeping its method and date."""
+    info = reader._zip.getinfo(member["path"])
+    target = zipfile.ZipInfo(member["path"], date_time=info.date_time)
+    target.compress_type = info.compress_type
+    target.file_size = info.file_size
+    with output.open(target, "w") as sink:
+        stream_member(reader._zip, member, reader.limits, sink.write)
+
+
+def drop_vendor(source, destination, kinds):
+    """Copy an archive without the vendor sections of ``kinds``, such as large restart data.
+
+    Only a vendor kind (``x_vendor.name``) can be dropped: a reader may ignore it
+    (specification section 5). Refused are a kind the archive does not hold, a
+    section marked critical, and one that a remaining ``*_ref`` field names. The
+    copy gets a new UUID and names the source in ``metadata.derived_from``. The
+    dropped payloads are not read. Returns the dropped sections and their size.
+    """
+    kinds = set(kinds)
+    for kind in sorted(kinds):
+        if not re.fullmatch(r"x_[^.]+\..+", kind):
+            raise ValueError(f"{kind!r} is not a vendor kind (x_vendor.name)")
+    with Reader(source) as reader:
+        manifest = deepcopy(reader.raw_manifest)
+        sections = manifest.get("sections", [])
+        dropped = [s for s in sections if s.get("kind") in kinds]
+        absent = kinds - {s["kind"] for s in dropped}
+        if absent:
+            raise ValueError(f"the archive has no section of kind {', '.join(sorted(absent))}")
+        critical = [s["id"] for s in dropped if s.get("critical")]
+        if critical:
+            raise ValueError(f"section {', '.join(critical)} is critical; a copy without it "
+                             "would not say the same")
+        manifest["sections"] = [s for s in sections if s.get("kind") not in kinds]
+        used = _references(manifest, {s["id"] for s in dropped})
+        if used:
+            raise ValueError(f"section {', '.join(sorted(used))} is named by a remaining section")
+        kept = {}
+        for section in manifest["sections"]:
+            for member in section.get("members", {}).values():
+                kept.setdefault(member["path"], member)
+        _derive(manifest.setdefault("metadata", {}))
+        with _new_output(destination) as temporary:
+            with zipfile.ZipFile(temporary, "w", allowZip64=True) as output:
+                for member in kept.values():
+                    _copy_member(reader, member, output)
+                output.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode(),
+                                compress_type=zipfile.ZIP_STORED)
+        return [{"id": s["id"], "kind": s["kind"],
+                 "bytes": sum(reader._zip.getinfo(path).file_size for path in
+                              {m["path"] for m in s.get("members", {}).values()} - set(kept))}
+                for s in dropped]
+
+
 def diff(left, right, *, atol=0.0, rtol=0.0, ignore_metadata=False,
          max_differences=20):
     """Compare logical manifests and decoded payloads, ignoring ZIP layout.
@@ -240,12 +316,7 @@ def scrub(source, destination=None, *, patterns=(), replacement="[redacted]",
                   "scope": "hostname, author contacts, selected run.record text; other content unchanged"}
         if dry_run:
             return report
-        previous = metadata.get("uuid")
-        if previous:
-            metadata.setdefault("derived_from", []).append(previous)
-        metadata["uuid"] = str(uuid.uuid4())
-        metadata["created_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        metadata.pop("modified_utc", None)
+        _derive(metadata)
         with _new_output(destination) as temporary:
             with zipfile.ZipFile(temporary, "w", allowZip64=True) as output:
                 for path, member in members.items():
@@ -260,12 +331,7 @@ def scrub(source, destination=None, *, patterns=(), replacement="[redacted]",
                                     break
                                 sink.write(chunk)
                     else:
-                        info = reader._zip.getinfo(path)
-                        target = zipfile.ZipInfo(path, date_time=info.date_time)
-                        target.compress_type = info.compress_type
-                        target.file_size = info.file_size
-                        with output.open(target, "w") as sink:
-                            stream_member(reader._zip, member, reader.limits, sink.write)
+                        _copy_member(reader, member, output)
                 output.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode(),
                                 compress_type=zipfile.ZIP_STORED)
         return report

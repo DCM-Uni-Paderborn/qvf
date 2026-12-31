@@ -35,10 +35,10 @@ qvf conformance conformance/corpus
 | **1** | Failed validation, differing archives or failed conformance |
 | **2** | Usage error or operational error |
 
-**Output files must be new.** `extract`, `repack`, `scrub` and `prepare-job` refuse
-existing paths, including the input and symlinks. They write a temporary file next
-to the destination and publish it without replacing a destination that was created
-in the meantime. A partially verified extraction or archive rewrite is discarded. No
+**Output files must be new.** `extract`, `repack`, `drop-vendor`, `scrub` and
+`prepare-job` refuse existing paths, including the input and symlinks. They write a
+temporary file next to the destination and publish it without replacing a
+destination that was created in the meantime. A partially verified extraction or archive rewrite is discarded. No
 command edits an input archive in place.
 
 **Validation reports** include `validation_context`: the archive format and the
@@ -219,6 +219,24 @@ scientific content, source metadata and UUID. `--compression preserve` is the
 default; `store` and `deflate` select a new ZIP method. Repacking is useful after
 append-mode edits with the library, and `diff` can confirm that the logical content
 is unchanged.
+
+## Leave out vendor sections
+
+A program may store large data for its own later use in a vendor section
+(specification section 5). `drop-vendor` writes a copy without the kinds you name:
+
+```sh
+qvf drop-vendor result.qvf --kind x_vibeqc.fixed_density_potential --output small.qvf
+```
+
+All other members are copied and their checksums verified. The copy is a different
+file with its own checksum and UUID, and `metadata.derived_from` names the UUID of
+the source if it has one. The program that wrote the section can no longer use it
+from the copy, so keep the original.
+
+The command refuses a kind that is not a vendor kind or is not in the archive, a
+section marked `critical`, and a section that a remaining `*_ref` field in the
+manifest names.
 
 ## Scrub for review
 
